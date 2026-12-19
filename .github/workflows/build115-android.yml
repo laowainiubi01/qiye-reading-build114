@@ -86,6 +86,31 @@ jobs:
           # Flutter will regenerate any required build outputs for release.
           rm -rf -- build/test_cache build/unit_test_assets build/native_assets/linux
           df -h "$GITHUB_WORKSPACE"
+      - name: Use Google Cloud's Maven Central mirror before the plugin portal
+        run: |
+          set -eu
+          init="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          mkdir -p "$init"
+          cat > "$init/qiye-central.gradle" <<'GRADLE'
+          def centralMirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          beforeSettings { settings ->
+              settings.pluginManagement.repositories {
+                  google()
+                  maven { url = uri(centralMirror) }
+                  gradlePluginPortal()
+              }
+          }
+          beforeProject { p ->
+              p.buildscript.repositories {
+                  google()
+                  maven { url = uri(centralMirror) }
+              }
+              p.repositories.whenObjectAdded { repo ->
+                  if (repo instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository &&
+                      repo.url?.host == 'repo.maven.apache.org') repo.url = p.uri(centralMirror)
+              }
+          }
+          GRADLE
       - name: Build the universal release APK
         timeout-minutes: 35
         run: |
