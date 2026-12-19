@@ -1,3 +1,3 @@
 # Qiye Reading Build 114
 
-Source import in progress.
+Build 114 source restoration and iOS CI validation enabled.
