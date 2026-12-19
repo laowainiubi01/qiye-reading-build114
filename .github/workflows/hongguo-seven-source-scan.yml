@@ -1,0 +1,39 @@
+name: Hongguo seven-source discovery
+on:
+  push:
+    branches: [qiye-reading-build114-seven-source]
+    paths:
+      - 'scripts/scan_hongguo_upstreams.py'
+      - 'test/scan_hongguo_upstreams_test.py'
+      - '.github/workflows/hongguo-seven-source-scan.yml'
+      - 'source-extensions/guoapp-all-available-v1.2.0/hongguo-playback.json'
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  discover:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test seven-source registry
+        run: python -m unittest discover -s test -p 'scan_hongguo_upstreams_test.py' -v
+      - name: Scan public upstream revisions and protocol fingerprints
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python scripts/scan_hongguo_upstreams.py --output dist/hongguo-upstream-index.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hongguo-seven-source-index-${{ github.run_number }}
+          path: |
+            dist/hongguo-upstream-index.json
+            dist/hongguo-playback-policy-candidate.json
+          if-no-files-found: error
+          retention-days: 30

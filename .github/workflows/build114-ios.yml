@@ -1,0 +1,183 @@
+name: Qiye Reading Build 114 iOS
+
+on:
+  push:
+    branches: [qiye-reading-build114-seven-source]
+    paths-ignore: ['.github/workflows/build114-android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[android-only]')
+    permissions:
+      contents: read
+    runs-on: macos-26-intel
+    timeout-minutes: 65
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test seven-source discovery tooling
+        run: python -m unittest discover -s test -p 'scan_hongguo_upstreams_test.py' -v
+      - name: Verify portable source pack
+        run: |
+          python3 scripts/package_trueguo_sources.py
+          node test/guo_module_adapter_test.cjs
+          node test/hongguo_source_dec03_test.cjs
+          node scripts/test_51chigua_source.cjs
+      - name: Verify native queued intro positioning
+        run: |
+          set -o pipefail
+          swiftc -parse-as-library vendor/video_player_avfoundation/darwin/video_player_avfoundation/Sources/video_player_avfoundation/QiyeQueuedStart.swift scripts/test_queued_start.swift -o "$RUNNER_TEMP/queue-start-tests"
+          "$RUNNER_TEMP/queue-start-tests" 2>&1 | tee "$RUNNER_TEMP/qiye-build114-native.log"
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.x'
+          cache: false
+      - name: Validate Hongguo protocol and source rules
+        run: |
+          bash scripts/prepare_hongguo_danmaku.sh source
+          cd vendor/openhongguo
+          go test -race -timeout=180s ./internal/protocol/... ./sdk/... ./bindings/internal/... ./adapters/...
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.8'
+      - name: Refresh the signed SQLite binary download
+        run: |
+          cp pubspec.yaml "$RUNNER_TEMP/qiye-original-pubspec.yaml"
+          python3 - <<'PY_SQLITE'
+          import os
+          from pathlib import Path
+          spec=Path('pubspec.yaml')
+          text=spec.read_text()
+          assert not any(line.startswith('hooks:') for line in text.splitlines())
+          run=os.environ['GITHUB_RUN_ID']+'-'+os.environ['GITHUB_RUN_ATTEMPT']
+          spec.write_text(text.rstrip()+'\nhooks:\n  user_defines:\n    sqlite3:\n      source: sqlite3\n      url_pattern: "https://github.com/simolus3/sqlite3.dart/releases/download/$RELEASE_TAG/$FILENAME?qiye_ci='+run+'"\n')
+          PY_SQLITE
+      - name: Register the official CocoaPods CDN
+        timeout-minutes: 5
+        env:
+          COCOAPODS_DISABLE_STATS: 'true'
+        run: |
+          # Register explicitly. A failed CDN probe can otherwise make
+          # CocoaPods try to git-clone the CDN as a specs repository.
+          for attempt in 1 2 3 4; do
+            if pod repo add-cdn trunk https://cdn.cocoapods.org/; then
+              exit 0
+            fi
+            sleep "$((attempt * 5))"
+          done
+          exit 1
+      - name: Prepare Apple dependencies
+        run: |
+          set -o pipefail
+          bash scripts/prepare_ios.sh 2>&1 | tee "$RUNNER_TEMP/qiye-build114-dependencies.log"
+      - name: Analyze App
+        run: |
+          set -o pipefail
+          flutter analyze --no-fatal-infos 2>&1 | tee "$RUNNER_TEMP/qiye-build114-analyze.log"
+      - name: Test App and Apple source engine
+        timeout-minutes: 10
+        run: |
+          set -o pipefail
+          qiye_test_tmp="$(mktemp -d "$RUNNER_TEMP/qiye-video-tests.XXXXXX")"
+          trap 'rm -rf "$qiye_test_tmp"' EXIT
+          swiftc -emit-library -o "$qiye_test_tmp/libQiyeSourceHTTP.dylib" ios_support/SourceHTTP.swift
+          export QIYE_SOURCE_HTTP_LIBRARY="$qiye_test_tmp/libQiyeSourceHTTP.dylib"
+          export QIYE_DRPY_FIXTURE_DIR="$qiye_test_tmp/drpy"
+          export JSC_usePollingTraps=true
+          export JSC_useJIT=false
+          python3 scripts/prepare_video_test_fixtures.py
+          flutter test --timeout=2m 2>&1 | tee "$RUNNER_TEMP/qiye-build114-tests.log"
+      - name: Refresh the SwiftPM FFmpeg binary download URLs
+        run: |
+          python3 - <<'PY'
+          import json,os,re
+          from pathlib import Path
+          from urllib.parse import unquote,urlparse
+          config=Path('.dart_tool/package_config.json').resolve()
+          package=next(row for row in json.loads(config.read_text())['packages']
+                       if row['name']=='ffmpeg_kit_flutter_new_min')
+          directory=config.parent / Path(unquote(urlparse(package['rootUri']).path))
+          runner_id=os.environ['GITHUB_RUN_ID']+'-'+os.environ['GITHUB_RUN_ATTEMPT']
+          changed=0
+          for manifest in directory.rglob('Package.swift'):
+              text=manifest.read_text()
+              if 'https://github.com/sk3llo/ffmpeg_kit_flutter/releases/download/' not in text:
+                  continue
+              updated,n=re.subn(r'(\.xcframework\.zip)(?=")',r'\1?qiye_ci='+runner_id,text)
+              if n:
+                  manifest.write_text(updated)
+                  changed+=n
+          assert changed, 'FFmpeg SwiftPM binary targets were not found'
+          print('Refreshed',changed,'SwiftPM download URLs with their original checksums')
+          PY
+      - name: Compile unsigned iOS App
+        run: |
+          set -o pipefail
+          mkdir -p dist
+          flutter build ios --release --no-codesign --build-number=114 2>&1 | tee "$RUNNER_TEMP/qiye-build114-ios-fallback.log"
+          python3 scripts/package_ipa.py build/ios/iphoneos/Runner.app dist/qiye_reader_v1.4.10_unsigned.ipa
+      - name: Restore the published source configuration
+        run: cp "$RUNNER_TEMP/qiye-original-pubspec.yaml" pubspec.yaml
+      - name: Verify IPA and version
+        run: |
+          python3 - <<'PY'
+          import plistlib
+          from pathlib import Path
+          from zipfile import ZipFile
+          ipa = Path('dist/qiye_reader_v1.4.10_unsigned.ipa')
+          with ZipFile(ipa) as archive:
+              assert archive.testzip() is None
+              info = plistlib.loads(archive.read('Payload/Runner.app/Info.plist'))
+              assert info['CFBundleShortVersionString'] == '1.4.10'
+              assert str(info['CFBundleVersion']) == '114'
+              assert info['NSAppTransportSecurity'] == {'NSAllowsArbitraryLoads': True}
+              assert tuple(map(int, info['MinimumOSVersion'].split('.'))) <= (15, 5)
+              source_script = Path('source/51chigua/51chigua-all.js').read_bytes()
+              assert archive.read('Payload/Runner.app/Frameworks/App.framework/flutter_assets/source/51chigua/51chigua-all.js') == source_script
+              modules = archive.read('Payload/Runner.app/Frameworks/App.framework/flutter_assets/assets/qiye-trueguo18-v1.2.0.zip')
+              import io, json
+              with ZipFile(io.BytesIO(modules)) as sources:
+                  manifest = json.loads(sources.read('manifest.json'))
+                  assert manifest['version'] == '1.2.8'
+                  assert len(manifest['sites']) == 18
+                  assert 'GPL-3.0.txt' in sources.namelist()
+                  assert sources.read('hongguo.js') == Path('source-extensions/guoapp-all-available-v1.2.0/hongguo.js').read_bytes()
+              compiled = archive.read('Payload/Runner.app/Frameworks/App.framework/App')
+              for method in (b'getSeriesDetail', b'seriesSeasonList'):
+                  assert method in compiled, method
+              assert info['CFBundleIdentifier'] == 'net.minyue.qiyeReader'
+              assert set(info['UIDeviceFamily']) >= {1, 2}
+              executable = 'Payload/Runner.app/' + info['CFBundleExecutable']
+              assert archive.getinfo(executable).file_size > 0
+              assert 'Payload/Runner.app/embedded.mobileprovision' not in archive.namelist()
+          PY
+          mv dist/qiye_reader_v1.4.10_unsigned.ipa dist/qiye-reading-v1.4.10-build114-unsigned.ipa
+          cd dist
+          shasum -a 256 qiye-reading-v1.4.10-build114-unsigned.ipa > qiye-reading-v1.4.10-build114-unsigned.ipa.sha256
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: qiye-reading-v1.4.10-build114-unsigned-ios
+          path: |
+            dist/*.ipa
+            dist/*.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - name: Upload build diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qiye-reading-build114-ios-diagnostics
+          path: |
+            ${{ runner.temp }}/qiye-build114-*.log
+          if-no-files-found: ignore
