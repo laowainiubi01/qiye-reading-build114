@@ -1433,7 +1433,7 @@ class _SequenceVideoPageState extends State<SequenceVideoPage> with WidgetsBindi
                 'hongguo-media-http-403' || 'hongguo-media-http-451' =>
                     '备用线路无法在本机播放本集，可打开红果官网观看。',
                 'hongguo-media-http-429' => '播放请求暂受限，请稍后重试。',
-                'hongguo-media-size' => '本集超过本机处理限额，可打开红果官网观看。',
+                'hongguo-media-size' => '本集可用视频超过单文件处理上限（96 MiB），可打开红果官网观看。',
                 'hongguo-remux' => '本集视频未能完成本机处理，可打开红果官网观看。',
                 _ => null,
               };

@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'account_policy.dart';
 import 'film_backend.dart';
 import 'models.dart';
+import 'sorani_account.dart';
 import 'request_scope.dart';
 import 'video_script_runtime.dart';
 import 'video_catalog_contract.dart';
@@ -240,13 +241,21 @@ class VideoSourceAdapter {
     await authorize();
     return _withDomainCandidates(() => _detailOnCurrentDomain(item, refresh: refresh));
   }
+  String? _episodeId(FilmMovie movie, FilmEpisode episode) {
+    if(rule.videoModuleId!='sorani')return null;
+    final task=jsonDecode(episode.token);
+    return task is Map?SoraniAccount.episodeId(movie.id,task):null;
+  }
   Future<List<Chapter>> chapters(Work item) async {
     final movie = await detail(item, refresh: true), out = <Chapter>[];
     for (final lane in movie.lanes) {
       for (final episode in lane.episodes) {
         out.add(Chapter.fromJson({'title': movie.lanes.length > 1 ? '${lane.name} · ${episode.title}' : episode.title,
           'url': episode.uri.toString(), '_videoLane': lane.name, '_videoEpisode': episode.title,
-          '_videoWorkId': movie.id}, out.length));
+          '_videoWorkId': movie.id,
+          if(rule.videoModuleId=='sorani') '_soraniEpisode': _episodeId(movie,episode),
+          if(rule.videoModuleId=='sorani') '_soraniManaged': jsonDecode(episode.token)['soraniManaged']==true,
+          }, out.length));
       }
     }
     return out;
@@ -260,7 +269,9 @@ class VideoSourceAdapter {
       }
       final lanes = movie.lanes.where((line) => line.name == chapter.raw['_videoLane']).toList();
       if (lanes.length != 1) throw const FormatException('播放线路已变化，请重新打开目录');
-      final episodes = lanes.single.episodes.where((e) => e.title == chapter.raw['_videoEpisode']).toList();
+      final eid=chapter.raw['_soraniEpisode'];
+      final episodes = lanes.single.episodes.where((e) => rule.videoModuleId=='sorani' && eid is String
+          ? _episodeId(movie,e)==eid : e.title == chapter.raw['_videoEpisode']).toList();
       if (episodes.length != 1) throw const FormatException('剧集已变化，请重新打开目录');
       return backend.resolveEpisode(source, movie, movie.lanes.indexOf(lanes.single),
         lanes.single.episodes.indexOf(episodes.single), prepare: prepare);

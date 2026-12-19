@@ -1,7 +1,7 @@
 name: Hongguo seven-source discovery
 on:
   push:
-    branches: [qiye-reading-build114-seven-source]
+    branches: [qiye-reading-build115]
     paths:
       - 'scripts/scan_hongguo_upstreams.py'
       - 'test/scan_hongguo_upstreams_test.py'
@@ -20,6 +20,20 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Restore source and verify the selected build
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/qiye-base"
+          mkdir -p "$dir"
+          cat .build114-source/part-*.b64 | base64 --decode > "$dir/base.zip"
+          python3 -m zipfile -e "$dir/base.zip" "$dir"
+          src="$dir/qiye-reading-build55-qiye-reading-build114-seven-source"
+          test -f "$src/lib/main.dart"
+          cp -R "$src"/. ./
+          git checkout -- lib pubspec.yaml test
+          grep -q '^version: 1.4.11+115' pubspec.yaml
+          grep -q 'soraniRemote' lib/film_backend.dart
+          grep -q '731ad55dd77d' lib/hongguo_source_policy.dart
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'

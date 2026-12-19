@@ -753,13 +753,18 @@ class FilmBackend {
         if (official != null) throw await _official(source, film, episode, official);
       }
       if (localOnly && sourceSection == 'drama' && source.webId.isNotEmpty &&
-          source.isPortableGuoModule && portableVideoModuleId(source.script)=='sorani') {
+          portableVideoModuleId(source.script)=='sorani') {
         // Trust only the series and chapter pairing. The module cannot
         // choose where the authenticated request is sent.
         final task = jsonDecode(episode.token);
         final id = task is Map ? SoraniAccount.episodeId(film.id,task) : null;
         if (id != null) {
           final owner=await Prefs.currentScope();
+          if (task['soraniManaged']==true) {
+            final row=await _soraniRemote(source,film.id,episode:id);
+            if(row==null)throw const FormatException('请在栖页刷新青空目录');
+            return SoraniAccount.mediaFrom(row);
+          }
           final account=SoraniAccount(owner,source.webId,() async =>
             requestScope?.cancelled!=true && owner==await Prefs.currentScope() &&
             await _sourceAllowed(source));
@@ -1086,8 +1091,91 @@ class FilmBackend {
       !source.isPortableGuoModule && ext is Map && ext['baseUrl'] == 'https://hongguoduanju.com';
   }
 
+  // Only site-independent IDs cross this boundary. The Web service resolves
+  // the fixed account and never sends a Sorani session back to the device.
+  Future<Map?> _soraniRemote(FilmSource source,String film,{String? episode}) async {
+    final requiredSession = episode!=null;
+    if (!RegExp(r'^qiye-drama:[a-f0-9]{24}$').hasMatch(source.webId)) return null;
+    final owner=await Prefs.currentScope();
+    final bridge=PrivacySpace.isPrivate(owner)
+        ? await QiyeWebStore.privateSources() : await QiyeWebStore.current();
+    if (bridge==null) {
+      if (requiredSession) throw const FormatException('请重新连接栖页服务器');
+      return null;
+    }
+    try {
+      final data=await bridge.request('app/drama/sorani',body:{
+        'source':source.webId,'film':film,if(episode!=null)'episode':episode,
+      },timeout:const Duration(seconds:22));
+      if (owner!=await Prefs.currentScope() || requestScope?.cancelled==true ||
+          !await _sourceAllowed(source)) throw const RequestCancelled();
+      if (data['managed']!=true) {
+        if (requiredSession) throw const FormatException('后台青空会话已变更，请刷新目录');
+        return null;
+      }
+      if (data['film']!=film || (episode!=null && data['episode']!=episode)) {
+        throw const FormatException('青空作品或分集不匹配');
+      }
+      return data;
+    } on QiyeWebHttpError catch(e) {
+      if (!requiredSession && (e.status==404 || e.status==405)) return null;
+      rethrow;
+    } finally { bridge.close(); }
+  }
+
+  static FilmMovie soraniDirectory(String film,Map data,{required bool managed}) {
+    final id='${data['id'] ?? data['videoId'] ?? data['film'] ?? ''}';
+    final title='${data['title'] ?? data['name'] ?? data['videoTitle'] ?? ''}'.trim();
+    final raw=data['episodes'];
+    final numeric=RegExp(r'^\d{1,64}$');
+    if(!numeric.hasMatch(film)||id!=film||title.isEmpty||raw is! List||raw.length>10000){
+      throw const FormatException('青空作品目录无效或与当前作品不符');
+    }
+    final seen=<String>{};
+    final rows=<(int,String,String)>[];
+    for (var i=0;i<raw.length;i++) {
+      final row=raw[i];
+      if(row is! Map || row['enabled']==false)continue;
+      final eid='${row['episodeId']??row['id']??''}';
+      if(!numeric.hasMatch(eid)||!seen.add(eid))continue;
+      final n=int.tryParse('${row['episodeOrder']??''}')??0;
+      final order=n>0?n:i+1;
+      final label='${row['episodeLabel']??row['title']??row['displayTitle']??''}'.trim();
+      rows.add((order,eid,label.isEmpty?'第 $order 集':label));
+    }
+    if(rows.isEmpty)throw const FormatException('青空账号没有返回可用分集，请刷新目录');
+    rows.sort((a,b)=>a.$1.compareTo(b.$1));
+    final episodes=<FilmEpisode>[];
+    for (final (order,eid,label) in rows) {
+      final token=jsonEncode({'dramaId':'sorani:$film','soraniManaged':managed,
+        'chapter':{'id':'sorani:$film:$eid','source':'sorani','currentEpisode':order,
+        'videoUrl':'sorani-play://$eid'}});
+      episodes.add(FilmEpisode(label,Uri(scheme:'qiye-episode',host:'sorani',
+        pathSegments:[film,eid]),token));
+    }
+    return FilmMovie(film,title,'','','${episodes.length}集',[FilmLane('默认线路',episodes)],
+      '${data['categoryId']??data['typeId']??''}');
+  }
+
   Future<FilmCatalog> _engineCatalog(FilmSource source, VideoCatalogRequest request) async {
     if (requestScope?.cancelled == true) throw const RequestCancelled();
+    if (request.operation==VideoCatalogOperation.detail && localOnly &&
+        sourceSection=='drama' && source.webId.isNotEmpty &&
+        portableVideoModuleId(source.script)=='sorani') {
+      final owner=await Prefs.currentScope();
+      Future<bool> active() async => requestScope?.cancelled!=true &&
+          owner==await Prefs.currentScope() && await _sourceAllowed(source);
+      if(!await active()) throw const RequestCancelled();
+      final remote=await _soraniRemote(source,request.id);
+      final local=SoraniAccount(owner,source.webId,active);
+      final data=remote??await local.authenticatedDetail(request.id);
+      if(data!=null){
+        if(!await active())throw const RequestCancelled();
+        final movie=soraniDirectory(request.id,data,managed:remote!=null);
+        if(categoryBlocked(source,[movie.typeId]))throw const FormatException('该分类已屏蔽');
+        return FilmCatalog([movie],{},1);
+      }
+    }
     final provider = source.guoProvider;
     if (provider != null && source.standbyOnly) {
       // Keep the native search, categories and normal detail path untouched.

@@ -3529,7 +3529,7 @@ class _WorkDetailsState extends State<WorkDetails> {
       final saved = await api.cachedChapters(widget.work, widget.kind);
       if (!await active()) return;
       setState(() {
-        if (chapters==null && saved!=null) {
+        if (!soraniWork && chapters==null && saved!=null) {
           chapters=saved.where((chapter)=>!chapter.isVolume).toList();
           cachedDirectory=true;
         }
@@ -3643,7 +3643,7 @@ class _WorkDetailsState extends State<WorkDetails> {
           title: widget.work.name, episodes: list.map((c) => c.title).toList(), initialIndex: index,
           settingsKey: 'drama:${widget.work.url}:${widget.kind.name}', earlyPreload:true,
           fastStartup: true, startupCover: startupCover, shortDrama: true,
-          onSoraniLogin:soraniWork?(ctx)=>_soraniLogin(ctx,widget.work.sourceUrl):null,
+          onSoraniLogin:soraniWork && selected.raw['_soraniManaged']!=true?(ctx)=>_soraniLogin(ctx,widget.work.sourceUrl):null,
           sourceRevision: widget.work.raw['_videoSourceRevision'] is String ? widget.work.raw['_videoSourceRevision'] as String : null,
           initialPosition: resume ? Duration(milliseconds: progress.milliseconds) : Duration.zero,
           resolve: (i) => resolveVideo(i),
@@ -3703,8 +3703,8 @@ class _WorkDetailsState extends State<WorkDetails> {
     final directory = chapters ?? const <Chapter>[];
     return Scaffold(
     appBar: AppBar(title: Text(widget.work.name), actions: [
-      if (soraniWork) _soraniButton(context,widget.work.sourceUrl,
-        signedIn:(){initialDramaAddress=null;}),
+      if (soraniWork && chapters?.firstOrNull?.raw['_soraniManaged']!=true) _soraniButton(context,widget.work.sourceUrl,
+        signedIn:(){initialDramaAddress=null; unawaited(load());}),
       TextButton.icon(
         onPressed: savingFavorite ? null : toggleFavorite,
         icon: Icon(saved ? Icons.bookmark_added_outlined : Icons.bookmark_add_outlined),

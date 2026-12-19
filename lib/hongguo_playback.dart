@@ -106,7 +106,7 @@ class _PreparationFailure implements Exception {
 }
 
 class HongguoPlayback {
-  static const _maxBytes = 24 * 1024 * 1024;
+  static const _maxBytes = 96 * 1024 * 1024; // Per file, streamed to temporary disk.
   static const _preferredResolution = 720;
   static final _modelRequests = HongguoRequestPool<hongguo.PlaybackResult>();
   static Future<hongguo.OpenhongguoClient>? _client;
@@ -1070,7 +1070,7 @@ class HongguoPlayback {
       throw _PreparationFailure('hongguo-media-format', '红果返回的媒体格式暂不支持本机处理', diagnostics: evidence);
     }
     if (supported.isEmpty) {
-      throw _PreparationFailure('hongguo-media-size', '红果视频超过本机处理限额（24MB）', diagnostics: evidence);
+      throw _PreparationFailure('hongguo-media-size', '红果视频超过本机处理限额（96 MiB）', diagnostics: evidence);
     }
     if (key == null || !RegExp(r'^[0-9a-fA-F]{32}$').hasMatch(key)) {
       throw _PreparationFailure(
@@ -1148,8 +1148,8 @@ class HongguoPlayback {
     final primary = authorization(media);
     if (primary == null) refuse('standby-authorization','本集缺少可用的播放授权');
     final choices = <Uri,String>{mainUrl:primary};
-    // Prefer the same 720p target as the built-in route, then one smaller
-    // rendition if the first exceeds the existing 24 MB device limit.
+    // Keep the usual 720p target. If it is too large, prefer a smaller
+    // quality, then the smallest distinct rendition. All share one deadline.
     final variants = media['variants'];
     final sizes = <Uri,int>{mainUrl:media['quality'] is int ? media['quality'] : 0};
     if (variants is List) {
@@ -1166,11 +1166,15 @@ class HongguoPlayback {
       }
     }
     final preferred = choices.keys.where((u) => sizes[u] == _preferredResolution).firstOrNull ?? mainUrl;
-    final smaller = choices.keys.where((u) => sizes[u]! > 0 && sizes[u]! < sizes[preferred]!).firstOrNull;
-    final selected = <Uri,String>{
-      preferred: choices[preferred]!,
-      if (smaller != null) smaller: choices[smaller]!,
-    };
+    final preferredHeight = sizes[preferred]!;
+    final smaller = choices.keys.where((u) => u != preferred && sizes[u]! > 0 &&
+        (preferredHeight <= 0 || sizes[u]! < preferredHeight)).toList()
+      ..sort((a,b) => sizes[b]!.compareTo(sizes[a]!));
+    final selected = <Uri,String>{preferred: choices[preferred]!};
+    if (smaller.isNotEmpty) {
+      selected[smaller.first] = choices[smaller.first]!;
+      selected[smaller.last] = choices[smaller.last]!;
+    }
     return HongguoStandbyFile(episode, (cancelled, stage, bytes) async {
       await verify();
       if (cancelled()) throw const RequestCancelled();

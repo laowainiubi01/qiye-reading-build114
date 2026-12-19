@@ -48,6 +48,9 @@ class HongguoSourcePolicy {
             .containsAll(const ['mobile-v5', 'video-tab']) &&
         routes.every(oldRoute);
     return const {
+      // Stock v1 may still be mounted by the Web server. Do not match by
+      // version label alone, since a user may have customized that policy.
+      '731ad55dd77d8e381e559bfc9617d17a965c0527d6e60b355aba4b99f7e21d97',
       'e75e3d222cfbe071562ae6b4800934deb9e60b621fd5fadec756ab116308325d',
       'a009975887687dc0c61c56d878237c9bd4a14d5fd5ace5410fa20e7302e9e6a5',
     }.contains(fingerprint(policy)) || obsolete74732
