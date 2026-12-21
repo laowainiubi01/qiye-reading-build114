@@ -1,7 +1,7 @@
 name: qread_plus
 description: 栖页阅读 Android / iOS 原生客户端
 publish_to: none
-version: 1.4.11+115
+version: 1.4.12+116
 environment:
   sdk: '>=3.11.0 <4.0.0'
 dependencies:

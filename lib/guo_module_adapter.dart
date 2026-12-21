@@ -185,7 +185,52 @@ globalThis.__adaptGuoModule=function(provider,host,meta){
     }
     return {items:out,hasMore:out.length>0&&(html.includes('/list/'+id+'_'+(page+1)+'.html')||out.length>=24)};
   }
+  function classes(){
+    const rows=provider.categories(false);
+    const values=Array.isArray(rows)?rows:rows?.items||[];
+    const entries=values.map(c=>({type_id:c.id,type_name:c.name}));
+    if(meta.id==='sorani'){
+      if(!entries.some(c=>String(c.type_id)==='7'||c.type_name==='国漫'))entries.push({type_id:'7',type_name:'国漫'});
+      entries.unshift({type_id:'sorani:latest:::::',type_name:'全部'});
+      entries.push({type_id:'sorani:trending:::::',type_name:'热门'},
+        {type_id:'sorani:rating:::::',type_name:'好评'},
+        {type_id:'sorani:filters',type_name:'题材与年份筛选'});
+    }
+    return {class:[...(meta.rankings||[]).map(c=>({type_id:'guo-rank:'+c.id,type_name:c.name})),...entries]};
+  }
+  // Reuse the signed module's synchronous parser, paging, host allowlist and
+  // request limits. Only extend the public GET for this exact catalog call.
+  function soraniPage(page,id){
+    if(id==='7')id='sorani:latest:7::::';
+    if(id==='sorani:filters')id='sorani:latest:::::';
+    const parts=id.split(':');
+    const [,sort,category,tags,year,initial,status]=parts;
+    if(parts.length!==7||!Number.isInteger(page)||page<1||page>100000||
+        !['latest','trending','rating'].includes(sort)||!/^(?:\d{1,6})?$/.test(category)||
+        !/^[\u4e00-\u9fff]{0,12}$/.test(tags)||!/^(?:20\d\d|19[789]0s|before-1970)?$/.test(year)||
+        !/^(?:[A-Z]|0-9)?$/.test(initial)||!/^[013]?$/.test(status))
+      throw Error('青空筛选条件无效，请重新选择');
+    const fetch=host.fetch;
+    let applied=false;
+    host.fetch=o=>{
+      if(!/^https:\/\/api\.sorani\.cc\/sorani-cms\/api\/video\?/.test(o.url)||
+          (o.method||'GET')!=='GET')return fetch(o);
+      if(!/^https:\/\/api\.sorani\.cc\/sorani-cms\/api\/video\?(?:page=\d+&size=\d+|size=\d+&page=\d+)$/.test(o.url))
+        throw Error('青空目录已更新，请刷新站源');
+      const values={enabled:'true',sortMode:sort,sortDesc:'true',categoryId:category,tags,year,initial,status};
+      const extra=Object.entries(values).filter(([,v])=>v).map(([k,v])=>k+'='+encodeURIComponent(v)).join('&');
+      applied=true;
+      return fetch({...o,url:o.url+'&'+extra});
+    };
+    try{
+      const result=provider.catalogPage(page,'');
+      if(!applied)throw Error('当前青空版本暂不支持筛选');
+      return result;
+    }finally{host.fetch=fetch;}
+  }
   function catalog(page,category) {
+    if(meta.id==='sorani'&&(category.startsWith('sorani:')||
+        category==='7'&&meta.version==='1.0.1'))return soraniPage(page,category);
     if(meta.id!=='guipian'||meta.version!=='1.0.1')return provider.catalogPage(page,category);
     const id=String(category||'3');
     if(!/^\d{1,6}$/.test(id)||!Number.isInteger(page)||page<1||page>100000||
@@ -216,7 +261,7 @@ globalThis.__adaptGuoModule=function(provider,host,meta){
     throw Error('鬼片分类页没有可识别的作品，请稍后刷新');
   }
   return {
-    home:()=>{const rows=provider.categories(false);const values=Array.isArray(rows)?rows:rows?.items||[];return {class:[...(meta.rankings||[]).map(c=>({type_id:'guo-rank:'+c.id,type_name:c.name})),...values.map(c=>({type_id:c.id,type_name:c.name}))]};},
+    home:classes,
     homeVod:()=>listing(catalog(1,''),1),
     category:(id,page)=>listing(id.startsWith('guo-rank:')&&typeof provider.rankingPage==='function'?((r)=>({...r,items:(r.items||[]).map(v=>v.drama)}))(provider.rankingPage(id.slice(9),Number(page)||1)):catalog(Number(page)||1,id||''),Number(page)||1),
     search:(query,quick,page)=>{page=Number(page)||1;if(typeof provider.search==='function')return listing(provider.search(page,query),page);const values=Array.from(known.values()).filter(d=>String(d.title||d.name||'').toLowerCase().includes(query.toLowerCase()));if(known.size===0)throw Error('该站源不支持在线搜索，请先浏览分类');const start=(page-1)*30;return listing({items:values.slice(start,start+30),hasMore:start+30<values.length},page);},

@@ -14,7 +14,6 @@ permissions:
   contents: read
 jobs:
   discover:
-    if: "!contains(github.event.head_commit.message, '[catalog-test]')"
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -31,8 +30,8 @@ jobs:
           src="$dir/qiye-reading-build55-qiye-reading-build114-seven-source"
           test -f "$src/lib/main.dart"
           cp -R "$src"/. ./
-          git checkout -- lib pubspec.yaml test
-          grep -q '^version: 1.4.11+115' pubspec.yaml
+          git checkout -- lib pubspec.yaml test vendor/openhongguo-empty-response.patch
+          grep -q '^version: 1.4.12+116' pubspec.yaml
           grep -q 'soraniRemote' lib/film_backend.dart
           grep -q '731ad55dd77d' lib/hongguo_source_policy.dart
       - uses: actions/setup-python@v5
@@ -52,43 +51,3 @@ jobs:
             dist/hongguo-playback-policy-candidate.json
           if-no-files-found: error
           retention-days: 30
-  public-catalog:
-    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[catalog-test]')
-    permissions: {}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 4
-    steps:
-      - name: Compare public Sorani directory selections with the app filter contract
-        run: |
-          npm install --no-audit --no-fund --ignore-scripts playwright-core@1.56.1
-          node <<'JS'
-          const {chromium} = require("playwright-core");
-          (async()=>{
-            const b=await chromium.launch({channel:'chrome'});
-            try {
-              const p=await b.newPage({locale:'zh-CN'});
-              p.setDefaultTimeout(8000);
-              await p.route(/\.(?:webp|jpg|png|gif|mp4|m3u8|woff2)(?:[?].*)?$/i,r=>r.abort());
-              p.on('response',async r=>{
-                const u=new URL(r.url());
-                if(u.origin!=='https://api.sorani.cc'||u.pathname!=='/sorani-cms/api/video')return;
-                const params=Array.from(u.searchParams).filter(([k,v])=>/^[a-z]{1,20}$/i.test(k)&&/^(?:\d{1,6}|[a-z0-9~_-]{1,16}|奇幻|更新|%E5%A5%87%E5%B9%BB|[a-z_]{1,10})$/i.test(v));
-                console.log("Sorani catalog",r.status(),JSON.stringify(params));
-                try{
-                  const d=(await r.json()).data;
-                  const row=(d.records||d.list||d.items||d.rows||d)[0];
-                  console.log("Sorani metadata",d.total,Number(row.year),JSON.stringify(row.tags||row.tagList||row.categoryTags)?.slice(0,120));
-                }catch{}
-              });
-              for (const x of ['连载中','即将播出','90年代','0-9','更早']){
-                const page=await p.goto('https://www.sorani.net/anime/explore',{waitUntil:'domcontentloaded',timeout:30000});
-                await p.waitForTimeout(1600);
-                console.log('Choose',x);
-                for(const name of ['我知道了','✕']){const notice=p.getByRole("button",{name,exact:true}).first();if(await notice.isVisible())await notice.click({timeout:2500}).catch(()=>{});}
-                const choice=p.getByRole('button',{name:x,exact:true}).first();
-                if(await choice.isVisible())await choice.click({timeout:2500}).catch(()=>console.log('Not selected',x));
-                await p.waitForTimeout(900);
-              }
-            } finally {await b.close()}
-          })().catch((e)=>{console.log('Sorani error',e.name,e.message.split('\n')[0].slice(0,120));process.exitCode=1});
-          JS

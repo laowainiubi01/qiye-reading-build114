@@ -1,3 +1,4 @@
+import 'sorani_catalog.dart';
 import 'sorani_account.dart';
 import 'sorani_page.dart';
 import 'hongguo_playback.dart';
@@ -66,12 +67,13 @@ import 'video_import_dialog.dart';
 
 const _scriptCategoryVersion = 3;
 const _hongguoCategoryVersion = 10;
-const _repairedCategoryModules = {'huangdou', 'jinguoduanju', 'beabox', 'chaoliu', 'missav', 'guipian'};
+const _repairedCategoryModules = {'huangdou', 'jinguoduanju', 'beabox', 'chaoliu', 'missav', 'guipian', 'sorani'};
 bool _hasVersionedCategories(SourceRule source) =>
     _repairedCategoryModules.contains(source.videoModuleId) ||
     VideoSourceAdapter.is51ChiguaRule(source) || VideoSourceAdapter.isHongguoRule(source);
 const _chiguaCategoryVersion = 6;
 int _categoryVersionFor(SourceRule source) =>
+    source.videoModuleId == 'sorani' ? 116 :
     source.videoModuleId == 'guipian' ? 113 :
     source.videoModuleId == 'beabox' ? 9 :
     VideoSourceAdapter.is51ChiguaRule(source) ? _chiguaCategoryVersion :
@@ -2787,8 +2789,7 @@ class _ChannelPageState extends State<ChannelPage> with WidgetsBindingObserver {
   void openCategory(SourceRule source, ExploreCategory category) {
     cancel();
     widget.onForegroundWork?.call();
-    if (widget.api != null) Navigator.push(context, QiyeRoute(builder: (_) =>
-      CategoryBooksPage(source: source, category: category, api: widget.api!, kind: widget.kind)));
+    if (widget.api != null) unawaited(_visitCategory(context, source, category, widget.api!, widget.kind));
   }
 }
 
@@ -2912,10 +2913,33 @@ class _SourceDiscoveryPageState extends State<SourceDiscoveryPage> with WidgetsB
         if (!loading && error == null && categories.isEmpty)
           const Padding(padding: EdgeInsets.symmetric(vertical: 24), child: Text('书源未提供匹配的发现分类，可刷新分类或返回搜索')),
         Wrap(spacing: 8, runSpacing: 8, children: categories.where((category) => !category.isHeader).map((category) =>
-          ActionChip(label: Text(category.title), onPressed: () => Navigator.push(context, QiyeRoute(builder: (_) =>
-            CategoryBooksPage(source: source, category: category, api: widget.api, kind: kind))))).toList()),
+          ActionChip(label: Text(category.title), onPressed: () =>
+            _visitCategory(context, source, category, widget.api, kind))).toList()),
       ])));
   }
+}
+
+Future<void> _visitCategory(BuildContext context, SourceRule source,
+    ExploreCategory category, QReadBackend api, MediaKind kind) async {
+  var target = category;
+  if (source.videoModuleId == 'sorani' && kind == MediaKind.drama &&
+      Uri.tryParse(category.url)?.queryParameters['t'] == 'sorani:filters') {
+    final available = <String,String>{};
+    for (final row in categoriesFor(source, kind)) {
+      final key = Uri.tryParse(row.url)?.queryParameters['t'];
+      if (key != null && RegExp(r'^\d{1,6}$').hasMatch(key) &&
+          !accountTools.bookCategoryBlocked(source, kind, row)) available[key] = row.title;
+    }
+    final choice = await chooseSoraniFilters(context, available);
+    if (choice == null || !context.mounted) return;
+    final uri = Uri.parse(category.url);
+    target = ExploreCategory(choice.label(available),
+        uri.replace(queryParameters:{...uri.queryParameters,'t':choice.id}).toString(),
+        kind,category.webEntryId);
+  }
+  if (!context.mounted || accountTools.bookCategoryBlocked(source,kind,target)) return;
+  await Navigator.push(context, QiyeRoute(builder: (_) =>
+    CategoryBooksPage(source: source, category: target, api: api, kind: kind)));
 }
 
 class CategoryBooksPage extends StatefulWidget {

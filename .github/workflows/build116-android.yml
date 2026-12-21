@@ -1,9 +1,9 @@
-name: Qiye Reading Build 115 Android
+name: Qiye Reading Build 116 Android
 
 on:
   push:
-    branches: [qiye-reading-build115]
-    paths-ignore: ['.github/workflows/build115-ios.yml']
+    branches: [qiye-reading-build116]
+    paths-ignore: ['.github/workflows/build116-ios.yml']
   workflow_dispatch:
 
 permissions:
@@ -18,7 +18,7 @@ jobs:
       contents: read
       actions: read
     env:
-      APK_BASENAME: qiye-reading-v1.4.11-build115-android-staging
+      APK_BASENAME: qiye-reading-v1.4.12-build116-android-staging
     defaults:
       run:
         shell: bash
@@ -36,8 +36,8 @@ jobs:
           src="$dir/qiye-reading-build55-qiye-reading-build114-seven-source"
           test -f "$src/lib/main.dart"
           cp -R "$src"/. ./
-          git checkout -- lib pubspec.yaml test
-          grep -q '^version: 1.4.11+115' pubspec.yaml
+          git checkout -- lib pubspec.yaml test vendor/openhongguo-empty-response.patch
+          grep -q '^version: 1.4.12+116' pubspec.yaml
           grep -q 'soraniRemote' lib/film_backend.dart
           grep -q '731ad55dd77d' lib/hongguo_source_policy.dart
       - name: Reserve Android build space on the disposable runner
@@ -66,8 +66,8 @@ jobs:
       - name: Prepare Android and the portable sources
         run: |
           set -euo pipefail
-          test "$(awk '$1=="version:"{print $2;exit}' pubspec.yaml)" = '1.4.11+115'
-          bash scripts/prepare_hongguo_danmaku.sh android 2>&1 | tee "$RUNNER_TEMP/qiye115-android-sdk.log"
+          test "$(awk '$1=="version:"{print $2;exit}' pubspec.yaml)" = '1.4.12+116'
+          bash scripts/prepare_hongguo_danmaku.sh android 2>&1 | tee "$RUNNER_TEMP/qiye116-android-sdk.log"
           bash scripts/prepare_android.sh
           python3 scripts/package_trueguo_sources.py
           node test/guo_module_adapter_test.cjs
@@ -79,7 +79,7 @@ jobs:
         timeout-minutes: 12
         run: |
           set -o pipefail
-          flutter test --timeout=2m --reporter expanded test/sorani_account_test.dart test/hongguo_switch_test.dart test/hongguo_standby_media_test.dart test/guo_module_sync_test.dart test/web_sync_test.dart test/bundled_guo_sources_visibility_test.dart test/sequence_video_test.dart test/film_category_navigation_test.dart test/appearance_test.dart test/private_space_test.dart test/hongguo_source_policy_test.dart test/hongguo_catalog_features_test.dart test/category_paging_test.dart test/hongguo_android_test.dart test/hongguo_search_test.dart test/hongguo_model_binding_test.dart test/hongguo_series_panel_test.dart 2>&1 | tee "$RUNNER_TEMP/qiye115-android-tests.log"
+          flutter test --timeout=2m --reporter expanded test/sorani_account_test.dart test/sorani_catalog_test.dart test/hongguo_switch_test.dart test/hongguo_standby_media_test.dart test/guo_module_sync_test.dart test/web_sync_test.dart test/bundled_guo_sources_visibility_test.dart test/sequence_video_test.dart test/film_category_navigation_test.dart test/appearance_test.dart test/private_space_test.dart test/hongguo_source_policy_test.dart test/hongguo_catalog_features_test.dart test/category_paging_test.dart test/hongguo_android_test.dart test/hongguo_search_test.dart test/hongguo_model_binding_test.dart test/hongguo_series_panel_test.dart 2>&1 | tee "$RUNNER_TEMP/qiye116-android-tests.log"
       - name: Free Go compiler cache before Gradle
         run: |
           go clean -cache -modcache
@@ -115,7 +115,7 @@ jobs:
         timeout-minutes: 35
         run: |
           set -o pipefail
-          flutter build apk --release --no-pub --build-number=115 --target-platform android-arm,android-arm64,android-x64 2>&1 | tee "$RUNNER_TEMP/qiye115-android-build.log"
+          flutter build apk --release --no-pub --build-number=116 --target-platform android-arm,android-arm64,android-x64 2>&1 | tee "$RUNNER_TEMP/qiye116-android-build.log"
           mkdir -p dist
           cp build/app/outputs/flutter-apk/app-release.apk "dist/$APK_BASENAME.apk"
       - name: Verify the staging APK and collect the signing utility
@@ -126,8 +126,8 @@ jobs:
           "$tools" verify --verbose --print-certs "$apk" > "dist/$APK_BASENAME.verification.txt"
           echo "Signing identity: staging only" >> "dist/$APK_BASENAME.verification.txt"
           cp "$(dirname "$tools")/lib/apksigner.jar" dist/apksigner.jar
-          "$(dirname "$tools")/aapt" dump badging "$apk" > "$RUNNER_TEMP/qiye115-android-badging.txt"
-          grep -F "package: name='net.minyue.qread_plus' versionCode='115' versionName='1.4.11'" "$RUNNER_TEMP/qiye115-android-badging.txt"
+          "$(dirname "$tools")/aapt" dump badging "$apk" > "$RUNNER_TEMP/qiye116-android-badging.txt"
+          grep -F "package: name='net.minyue.qread_plus' versionCode='116' versionName='1.4.12'" "$RUNNER_TEMP/qiye116-android-badging.txt"
           python3 - "$apk" <<'PY'
           import io, json, sys
           from pathlib import Path
@@ -151,7 +151,7 @@ jobs:
           sha256sum "$APK_BASENAME.apk" > "$APK_BASENAME.apk.sha256"
       - uses: actions/upload-artifact@v4
         with:
-          name: qiye-reading-v1.4.11-build115-android-staging
+          name: qiye-reading-v1.4.12-build116-android-staging
           path: dist/*
           if-no-files-found: error
           compression-level: 0
@@ -160,6 +160,6 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: qiye-reading-build115-android-diagnostics
-          path: ${{ runner.temp }}/qiye115-android-*.log
+          name: qiye-reading-build116-android-diagnostics
+          path: ${{ runner.temp }}/qiye116-android-*.log
           if-no-files-found: ignore

@@ -1,9 +1,9 @@
-name: Qiye Reading Build 115 iOS
+name: Qiye Reading Build 116 iOS
 
 on:
   push:
-    branches: [qiye-reading-build115]
-    paths-ignore: ['.github/workflows/build115-android.yml']
+    branches: [qiye-reading-build116]
+    paths-ignore: ['.github/workflows/build116-android.yml']
   workflow_dispatch:
 
 permissions:
@@ -33,8 +33,8 @@ jobs:
           src="$dir/qiye-reading-build55-qiye-reading-build114-seven-source"
           test -f "$src/lib/main.dart"
           cp -R "$src"/. ./
-          git checkout -- lib pubspec.yaml test
-          grep -q '^version: 1.4.11+115' pubspec.yaml
+          git checkout -- lib pubspec.yaml test vendor/openhongguo-empty-response.patch
+          grep -q '^version: 1.4.12+116' pubspec.yaml
           grep -q 'soraniRemote' lib/film_backend.dart
           grep -q '731ad55dd77d' lib/hongguo_source_policy.dart
       - name: Test seven-source discovery tooling
@@ -49,7 +49,7 @@ jobs:
         run: |
           set -o pipefail
           swiftc -parse-as-library vendor/video_player_avfoundation/darwin/video_player_avfoundation/Sources/video_player_avfoundation/QiyeQueuedStart.swift scripts/test_queued_start.swift -o "$RUNNER_TEMP/queue-start-tests"
-          "$RUNNER_TEMP/queue-start-tests" 2>&1 | tee "$RUNNER_TEMP/qiye-build115-native.log"
+          "$RUNNER_TEMP/queue-start-tests" 2>&1 | tee "$RUNNER_TEMP/qiye-build116-native.log"
       - uses: actions/setup-go@v6
         with:
           go-version: '1.26.x'
@@ -92,11 +92,11 @@ jobs:
       - name: Prepare Apple dependencies
         run: |
           set -o pipefail
-          bash scripts/prepare_ios.sh 2>&1 | tee "$RUNNER_TEMP/qiye-build115-dependencies.log"
+          bash scripts/prepare_ios.sh 2>&1 | tee "$RUNNER_TEMP/qiye-build116-dependencies.log"
       - name: Analyze App
         run: |
           set -o pipefail
-          flutter analyze --no-fatal-infos 2>&1 | tee "$RUNNER_TEMP/qiye-build115-analyze.log"
+          flutter analyze --no-fatal-infos 2>&1 | tee "$RUNNER_TEMP/qiye-build116-analyze.log"
       - name: Test App and Apple source engine
         timeout-minutes: 10
         run: |
@@ -109,7 +109,7 @@ jobs:
           export JSC_usePollingTraps=true
           export JSC_useJIT=false
           python3 scripts/prepare_video_test_fixtures.py
-          flutter test --timeout=2m 2>&1 | tee "$RUNNER_TEMP/qiye-build115-tests.log"
+          flutter test --timeout=2m 2>&1 | tee "$RUNNER_TEMP/qiye-build116-tests.log"
       - name: Refresh the SwiftPM FFmpeg binary download URLs
         run: |
           python3 - <<'PY'
@@ -137,8 +137,8 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p dist
-          flutter build ios --release --no-codesign --build-number=115 2>&1 | tee "$RUNNER_TEMP/qiye-build115-ios-fallback.log"
-          python3 scripts/package_ipa.py build/ios/iphoneos/Runner.app dist/qiye_reader_v1.4.11_unsigned.ipa
+          flutter build ios --release --no-codesign --build-number=116 2>&1 | tee "$RUNNER_TEMP/qiye-build116-ios-fallback.log"
+          python3 scripts/package_ipa.py build/ios/iphoneos/Runner.app dist/qiye_reader_v1.4.12_unsigned.ipa
       - name: Restore the published source configuration
         run: cp "$RUNNER_TEMP/qiye-original-pubspec.yaml" pubspec.yaml
       - name: Verify IPA and version
@@ -147,12 +147,12 @@ jobs:
           import plistlib
           from pathlib import Path
           from zipfile import ZipFile
-          ipa = Path('dist/qiye_reader_v1.4.11_unsigned.ipa')
+          ipa = Path('dist/qiye_reader_v1.4.12_unsigned.ipa')
           with ZipFile(ipa) as archive:
               assert archive.testzip() is None
               info = plistlib.loads(archive.read('Payload/Runner.app/Info.plist'))
-              assert info['CFBundleShortVersionString'] == '1.4.11'
-              assert str(info['CFBundleVersion']) == '115'
+              assert info['CFBundleShortVersionString'] == '1.4.12'
+              assert str(info['CFBundleVersion']) == '116'
               assert info['NSAppTransportSecurity'] == {'NSAllowsArbitraryLoads': True}
               assert tuple(map(int, info['MinimumOSVersion'].split('.'))) <= (15, 5)
               source_script = Path('source/51chigua/51chigua-all.js').read_bytes()
@@ -175,13 +175,13 @@ jobs:
               assert archive.getinfo(executable).file_size > 0
               assert 'Payload/Runner.app/embedded.mobileprovision' not in archive.namelist()
           PY
-          mv dist/qiye_reader_v1.4.11_unsigned.ipa dist/qiye-reading-v1.4.11-build115-unsigned.ipa
+          mv dist/qiye_reader_v1.4.12_unsigned.ipa dist/qiye-reading-v1.4.12-build116-unsigned.ipa
           cd dist
-          shasum -a 256 qiye-reading-v1.4.11-build115-unsigned.ipa > qiye-reading-v1.4.11-build115-unsigned.ipa.sha256
+          shasum -a 256 qiye-reading-v1.4.12-build116-unsigned.ipa > qiye-reading-v1.4.12-build116-unsigned.ipa.sha256
       - name: Upload unsigned IPA
         uses: actions/upload-artifact@v4
         with:
-          name: qiye-reading-v1.4.11-build115-unsigned-ios
+          name: qiye-reading-v1.4.12-build116-unsigned-ios
           path: |
             dist/*.ipa
             dist/*.sha256
@@ -192,7 +192,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: qiye-reading-build115-ios-diagnostics
+          name: qiye-reading-build116-ios-diagnostics
           path: |
-            ${{ runner.temp }}/qiye-build115-*.log
+            ${{ runner.temp }}/qiye-build116-*.log
           if-no-files-found: ignore
