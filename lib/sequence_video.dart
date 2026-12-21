@@ -186,24 +186,34 @@ class _SequenceVideoPageState extends State<SequenceVideoPage> with WidgetsBindi
     _emptySeconds = 0;
   }
 
-  // Only fresh bodyless responses qualify. Never poll the SDK during its
-  // backoff, retry a background task or keep trying after one foreground retry.
-  void _queueEmptyRetry(int request, int target, Duration resume) {
+  // Only wait for the part of the local window not spent on standby.
+  // Do not poll, retry prefetches or resume an abandoned episode.
+  DateTime? _localRetryDue;
+  void _queueEmptyRetry(int request, int target, Duration resume, Duration wait) {
     _cancelEmptyRetry();
-    _emptySeconds = 5;
-    _emptyTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (!mounted || !foreground || sleeping || request != ticket ||
-          !wantsPlayback || failedTarget != target || error == null ||
-          ModalRoute.of(context)?.isCurrent == false) {
+    final remaining = _localRetryDue?.difference(clockNow) ?? wait;
+    final ms = remaining.inMilliseconds.clamp(0, wait.inMilliseconds);
+    _emptySeconds = (ms / 1000).ceil().clamp(1, 5);
+    void tick(int left) {
+      final step = left > 1000 ? 1000 : left;
+      _emptyTimer = Timer(Duration(milliseconds: step + (left == step ? 50 : 0)), () {
+        if (!mounted || !foreground || sleeping || request != ticket ||
+            !wantsPlayback || failedTarget != target || error == null ||
+            ModalRoute.of(context)?.isCurrent == false) {
+          _cancelEmptyRetry();
+          if (mounted) setState(() {});
+          return;
+        }
+        if (left > step) {
+          setState(() => _emptySeconds = ((left - step) / 1000).ceil());
+          tick(left - step);
+          return;
+        }
         _cancelEmptyRetry();
-        if (mounted) setState(() {});
-        return;
-      }
-      setState(() => _emptySeconds = (5 - timer.tick).clamp(0, 5));
-      if (_emptySeconds > 0) return;
-      _cancelEmptyRetry();
-      unawaited(open(target, resume: resume, emptyRetry: true));
-    });
+        unawaited(open(target, resume: resume, emptyRetry: true));
+      });
+    }
+    tick(ms);
   }
 
   Future<void> _openHongguoPage(Uri url) async {
@@ -597,7 +607,8 @@ class _SequenceVideoPageState extends State<SequenceVideoPage> with WidgetsBindi
     // newly installed revision once, without repeating a failed standby.
     final digest = plan?.revision ?? link.standbyRevision;
     if (_retryingEmpty && (alternate == null || digest == null || digest.length != 64 ||
-        standbyReport['revision'] == digest.substring(0, 12))) {
+        (standbyReport['revision'] == digest.substring(0, 12) &&
+            standbyReport['status'] != 'ready'))) {
       return primary(cancelled, () {});
     }
     report(alternate == null ? 'unavailable' : plan != null && digest == null ? 'pendingSync' : 'ready');
@@ -639,7 +650,15 @@ class _SequenceVideoPageState extends State<SequenceVideoPage> with WidgetsBindi
     }, onStandbyTimeout: () => report('timeout'),
       canStart: () => plan?.ready ?? true,
       cancelled: cancelled, release: HongguoPlayback.release,
-      retryable: (e) => e is HongguoPlaybackFailure && recoverableHongguo(e.code, e.diagnostics));
+      retryable: (e) {
+        if (e is! HongguoPlaybackFailure) return false;
+        final wait = hongguoLocalWait(e.code, e.diagnostics);
+        if (wait != null && request == ticket && !cancelled()) {
+          _localRetryDue = clockNow.add(wait);
+          hongguoResolution = hongguoModelDiagnostic(e.diagnostics);
+        }
+        return recoverableHongguo(e.code, e.diagnostics);
+      });
 
   }
 
@@ -1246,6 +1265,7 @@ class _SequenceVideoPageState extends State<SequenceVideoPage> with WidgetsBindi
     if (!playbackActive || sleeping || target < 0 || target >= widget.episodes.length || advancing) return;
     _cancelEmptyRetry();
     _retryingEmpty = emptyRetry;
+    _localRetryDue = null;
     if (!emptyRetry) standbyReport = const {};
     _endSpeedHold();
     final next = nativeNext, existing = current;
@@ -1422,7 +1442,8 @@ class _SequenceVideoPageState extends State<SequenceVideoPage> with WidgetsBindi
             model: hongguoResolution);
           if (cause is HongguoPlaybackFailure) {
             refreshOnNextResolve.add(target);
-            if (localEmptyHongguo(cause.code, cause.diagnostics)) {
+            final wait = hongguoLocalWait(cause.code, cause.diagnostics);
+            if (wait != null) {
               final attempted = const {'requested','timeout','unavailableForEpisode'}
                   .contains(standbyReport['status']);
               error = attempted ? '内置线路返回空内容，备用源暂未提供可用视频。'
@@ -1441,7 +1462,7 @@ class _SequenceVideoPageState extends State<SequenceVideoPage> with WidgetsBindi
                 error = terminal;
               } else if (!emptyRetry && foreground && !sleeping && autoplay && wantsPlayback &&
                   !widget.isLive && widget.refresh != null) {
-                _queueEmptyRetry(id, target, resume);
+                _queueEmptyRetry(id, target, resume, wait);
               } else if (emptyRetry) {
                 error = standbyReport['available'] == false && standbyReport['stage'] != null
                     ? '内置线路未返回视频，备用源尚未就绪。可打开红果官网观看本集。'
@@ -1522,6 +1543,7 @@ class _SequenceVideoPageState extends State<SequenceVideoPage> with WidgetsBindi
       if (standbyReport.isNotEmpty) 'hongguoStandby': standbyReport,
       if (_emptySeconds > 0 || _retryingEmpty) 'emptyResponseRetry': {
         'remainingSeconds': _emptySeconds, 'attempted': _retryingEmpty,
+        if (_emptySeconds > 0 && failedTarget != null) 'targetEpisode': failedTarget! + 1,
       },
       'handoff':lastHandoff,'handoffRequestMs':lastHandoffMs,'preloadAllowed':mayPreload,'preloadThresholdSeconds':preloadBufferSeconds,'preloadPrepared':prepared!=null||nativeNext!=null,'preloadInFlight':preparing!=null||preparingNativeNext,
       'nextPreparationFailures':nativeNextFailures,
@@ -2178,7 +2200,13 @@ class _SequenceVideoPageState extends State<SequenceVideoPage> with WidgetsBindi
             builder: (_, value, __) => _waitingForPlayback && !scrubbingVideo
                 ? playbackStatus() : const SizedBox.shrink(),
           ),
-      if (error != null) Center(child: Container(color: Colors.black87, padding: const EdgeInsets.all(16),
+      if (_emptySeconds > 0)
+        Center(child: IgnorePointer(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const CircularProgressIndicator(color: Colors.white),
+          const SizedBox(height: 12),
+          Text('正在加载第 ${(failedTarget ?? index) + 1} 集', style: const TextStyle(color: Colors.white)),
+        ])))
+      else if (error != null) Center(child: Container(color: Colors.black87, padding: const EdgeInsets.all(16),
         child: Column(mainAxisSize: MainAxisSize.min, children: [Text(error!, style: const TextStyle(color: Colors.white)),
           Wrap(children:[
             if (openFailureCode=='sorani-login' && widget.onSoraniLogin!=null)
@@ -2190,8 +2218,8 @@ class _SequenceVideoPageState extends State<SequenceVideoPage> with WidgetsBindi
                 await open(target,resume:resume);
               },child:const Text('登录青空')),
             if (officialEpisode == null || openFailureCode != 'official-player')
-              TextButton(onPressed: _emptySeconds > 0 ? null : () => open(failedTarget ?? index, resume: failedResume),
-                child: Text(_emptySeconds > 0 ? '$_emptySeconds 秒后自动重试' : '重试')),
+              TextButton(onPressed: () => open(failedTarget ?? index, resume: failedResume),
+                child: const Text('重试')),
             if (officialEpisode case final url?)
             TextButton(onPressed: () => _openHongguoPage(url), child: const Text('在红果官网打开本集'))
           else TextButton(onPressed:()=>recoverPlayback(manualCompatibility:true),child:const Text('兼容播放')),
