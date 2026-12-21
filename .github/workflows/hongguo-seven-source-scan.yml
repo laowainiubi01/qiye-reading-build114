@@ -14,6 +14,7 @@ permissions:
   contents: read
 jobs:
   discover:
+    if: "!contains(github.event.head_commit.message, '[catalog-test]')"
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -79,12 +80,18 @@ jobs:
                   console.log("Sorani metadata",d.total,Number(row.year),JSON.stringify(row.tags||row.tagList||row.categoryTags)?.slice(0,120));
                 }catch{}
               });
+              for(const key of ['year=2024','tags='+encodeURIComponent('奇幻'),'tag='+encodeURIComponent('奇幻')]){
+                const r=await p.request.get("https://api.sorani.cc/sorani-cms/api/video?page=1&size=12&enabled=true&"+key);
+                if(!r.ok())break;
+                const d=(await r.json()).data,rows=d.records||d.list||d.items||d.rows||d;
+                console.log('Sorani app contract',key,d.total,rows.filter(v=>v.year==2024).length,rows.filter(v=>String(v.tags).includes('奇幻')).length);
+              }
               const page=await p.goto('https://www.sorani.net/anime/explore',{waitUntil:'domcontentloaded',timeout:30000});
               console.log("Sorani explore",page.status());
               await p.waitForTimeout(3200);
-              const notice=p.getByRole("button",{name:"✕",exact:true}).first(); if(await notice.isVisible()) await notice.click();
+              for(const name of ['我知道了','✕']){const notice=p.getByRole("button",{name,exact:true}).first();if(await notice.isVisible())await notice.click({timeout:2000}).catch(()=>{});}
               for(const x of ['奇幻','2024','TV番剧']){
-                await p.locator('button').filter({hasText:x}).first().click({timeout:6000});
+                await p.locator('button').filter({hasText:x}).first().click({timeout:6000}).catch(e=>console.log('Sorani interaction',e.message.slice(0,460)));
                 await p.waitForTimeout(2200);
                 console.log("Sorani selection",x,Array.from(new URL(p.url()).searchParams.keys()).filter(k=>/^[a-z]+$/i.test(k)));
               }

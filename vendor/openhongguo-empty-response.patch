@@ -1,0 +1,92 @@
+--- a/sdk/mobile_recovery.go
++++ b/sdk/mobile_recovery.go
+@@ -29,6 +29,11 @@
+ 	Outcome       string `json:"outcome"`
+ }
+ type ModelTrace struct {
++	// True only for a client-created backoff, never for a server Retry-After,
++	// a cached error, a business-level denial or a speculative request.
++	LocalEmptyCooldown bool `json:"localEmptyCooldown,omitempty"`
++	// Cached evidence applies only to local waits, never to server limits.
++	CachedLocalEmpty bool `json:"cachedLocalEmpty,omitempty"`
+ 	Attempts       []ModelAttempt `json:"attempts"`
+ 	Speculative    bool           `json:"speculative"`
+ 	CoolingDown    bool           `json:"coolingDown"`
+@@ -52,6 +57,7 @@
+ 	until              time.Time // guarded by gate; shared by foreground and prefetch
+ 	cause              error
+ 	policyKey          string
++	localEmpty         bool // protected by gate, stored together with trace
+ 	trace              []ModelAttempt
+ }
+ 
+@@ -162,6 +168,7 @@
+ 	}
+ 	if remaining := c.mobile.until.Sub(c.clock()); remaining > 0 {
+ 		trace.CoolingDown = true
++		trace.CachedLocalEmpty = !speculative && c.mobile.localEmpty
+ 		trace.Attempts = append(trace.Attempts, c.mobile.trace...)
+ 		return fail(c.mobile.cause, remaining)
+ 	}
+@@ -271,9 +278,15 @@
+ 	// unavailable service. A healthy request clears it after the window expires.
+ 	if wait > 0 || !speculative && temporaryModel(err) {
+ 		if wait <= 0 {
++			empty := !speculative && errors.Is(err, ErrAnonymousLimited) && len(trace.Attempts) >= 2
++			for _, a := range trace.Attempts {
++				empty = empty && a.HTTPStatus == 200 && a.ResponseBytes == 0 && a.Outcome == "empty"
++			}
++			trace.LocalEmptyCooldown = empty
+ 			wait = 5 * time.Second
+ 		}
+ 		c.mobile.until = c.clock().Add(wait)
++		c.mobile.localEmpty = trace.LocalEmptyCooldown
+ 		c.mobile.cause = err
+ 		c.mobile.trace = append([]ModelAttempt{}, trace.Attempts...)
+ 	}
+--- a/sdk/mobile_recovery_test.go
++++ b/sdk/mobile_recovery_test.go
+@@ -224,14 +224,41 @@
+ 		calls++
+ 	}))
+ 	_, trace, err := client.ResolveMobilePlaybackReport(context.Background(), recoveryID, false)
+-	if !errors.Is(err, sdk.ErrAnonymousLimited) || len(trace.Attempts) != 4 || registrations != 1 {
++	if !errors.Is(err, sdk.ErrAnonymousLimited) || len(trace.Attempts) != 4 || registrations != 1 || !trace.LocalEmptyCooldown || trace.RetryAfterMs != 5000 {
+ 		t.Fatalf("unbounded empty recovery: %v %+v", err, trace)
+ 	}
+ 	_, cool, err := client.ResolveMobilePlaybackReport(context.Background(), recoveryID, false)
+-	if !errors.Is(err, sdk.ErrAnonymousLimited) || !cool.CoolingDown || calls != 4 || len(cool.Attempts) != 4 {
++	if !errors.Is(err, sdk.ErrAnonymousLimited) || !cool.CoolingDown || cool.LocalEmptyCooldown || !cool.CachedLocalEmpty || calls != 4 || len(cool.Attempts) != 4 {
+ 		t.Fatal("repeated tap discarded cause or sent requests")
+ 	}
++	_, other, _ := client.ResolveMobilePlaybackReport(context.Background(), "7400000000000000001", false)
++	if !other.CoolingDown || !other.CachedLocalEmpty || other.LocalEmptyCooldown || calls != 4 {
++		t.Fatal("episode change lost local backoff or sent duplicate requests")
++	}
++	_, prefetch, _ := client.ResolveMobilePlaybackReport(context.Background(), recoveryID, true)
++	if !prefetch.CoolingDown || prefetch.CachedLocalEmpty || calls != 4 {
++		t.Fatal("prefetch must not authorize standby")
++	}
++}
++func TestServerRetryAfterNotLocalEmpty(t *testing.T) {
++	client, _ := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		if r.URL.Path == protocol.PathRegister {
++			_, _ = w.Write(fixture(t, "register-response.json"))
++			return
++		}
++		w.Header().Set("Retry-After", "5")
++		w.WriteHeader(http.StatusOK)
++	}))
++	_, trace, err := client.ResolveMobilePlaybackReport(context.Background(), recoveryID, false)
++	if err == nil || trace.LocalEmptyCooldown || trace.RetryAfterMs != 5000 || len(trace.Attempts) != 1 {
++		t.Fatalf("upstream wait must remain terminal: %v %+v", err, trace)
++	}
++	_, cached, _ := client.ResolveMobilePlaybackReport(context.Background(), recoveryID, false)
++	if !cached.CoolingDown || cached.CachedLocalEmpty || cached.LocalEmptyCooldown {
++		t.Fatal("server backoff misclassified as a local empty result")
++	}
+ }
++
+ func TestMobileAuthAndChallengeDoNotTriggerFallback(t *testing.T) {
+ 	for _, body := range []string{`{"code":401}`, `{"code":111,"message":"HIT_VERIFY_CODE"}`} {
+ 		t.Run(body, func(t *testing.T) {

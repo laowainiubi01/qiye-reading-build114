@@ -51,6 +51,7 @@ Map<String, Object?> hongguoModelDiagnostic(Map<String, dynamic> input) {
           'speculative': input['speculative'] == true,
           'coolingDown': input['coolingDown'] == true,
           if (input['localEmptyCooldown'] == true) 'localEmptyCooldown': true,
+          if (input['cachedLocalEmpty'] == true) 'cachedLocalEmpty': true,
           'retryAfterMs': number(input['retryAfterMs']),
           if (input['media'] is Map) 'media': {
             for (final field in ['streamCount', 'usableStreams', 'singleFileStreams',

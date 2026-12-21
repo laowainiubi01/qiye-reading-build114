@@ -84,20 +84,29 @@ bool sameHongguoEpisode(String series, String original, String other, String rev
   }
 }
 
-// The SDK marks only fresh, bodyless HTTP 200 responses with its own
-// five-second backoff. An error code (or a 5s wait) alone is ambiguous.
-bool localEmptyHongguo(String code, Map<String, Object?> evidence) {
-  if (code != 'hongguo-model-anonymous_limited' ||
-      evidence['localEmptyCooldown'] != true || evidence['coolingDown'] != false ||
-      evidence['speculative'] != false || evidence['retryAfterMs'] != 5000) return false;
+// The SDK separately marks a new empty result and an inherited local wait.
+// A server Retry-After can also be 5s. Never infer permission from duration.
+Duration? hongguoLocalWait(String code, Map<String, Object?> evidence) {
+  if (code != 'hongguo-model-anonymous_limited' || evidence['speculative'] != false) return null;
+  final ms = evidence['retryAfterMs'];
+  if (ms is! int || ms < 0 || ms > 5000) return null;
+  final fresh = evidence['coolingDown'] == false && evidence['localEmptyCooldown'] == true &&
+      evidence['cachedLocalEmpty'] != true && ms == 5000;
+  final cached = evidence['coolingDown'] == true && evidence['cachedLocalEmpty'] == true &&
+      evidence['localEmptyCooldown'] != true;
+  if (!fresh && !cached) return null;
   final rows = evidence['attempts'];
-  if (rows is! List || rows.length < 2 || rows.length > 4) return false;
-  return rows.every((row) => row is Map && row['outcome'] == 'empty' &&
-      row['httpStatus'] == 200 && row['responseBytes'] == 0);
+  if (rows is! List || rows.length < 2 || rows.length > 4 ||
+      !rows.every((row) => row is Map && row['outcome'] == 'empty' &&
+          row['httpStatus'] == 200 && row['responseBytes'] == 0)) return null;
+  return Duration(milliseconds: ms);
 }
 
+bool localEmptyHongguo(String code, Map<String, Object?> evidence) =>
+    evidence['coolingDown'] == false && hongguoLocalWait(code, evidence) != null;
+
 bool recoverableHongguo(String code, Map<String, Object?> diagnostics) {
-  if (localEmptyHongguo(code, diagnostics)) return true;
+  if (hongguoLocalWait(code, diagnostics) != null) return true;
   if (diagnostics['coolingDown'] == true ||
       (num.tryParse('${diagnostics['retryAfterMs']}') ?? 0) > 0) return false;
   final attempts = diagnostics['attempts'];
