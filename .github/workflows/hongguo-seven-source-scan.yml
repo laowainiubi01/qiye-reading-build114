@@ -72,7 +72,7 @@ jobs:
               p.on('response',async r=>{
                 const u=new URL(r.url());
                 if(u.origin!=='https://api.sorani.cc'||u.pathname!=='/sorani-cms/api/video')return;
-                const params=Array.from(u.searchParams).filter(([k,v])=>/^[a-z]{1,20}$/i.test(k)&&/^(?:\d{1,6}|奇幻|更新|%E5%A5%87%E5%B9%BB|[a-z_]{1,10})$/i.test(v));
+                const params=Array.from(u.searchParams).filter(([k,v])=>/^[a-z]{1,20}$/i.test(k)&&/^(?:\d{1,6}|[a-z0-9~_-]{1,16}|奇幻|更新|%E5%A5%87%E5%B9%BB|[a-z_]{1,10})$/i.test(v));
                 console.log("Sorani catalog",r.status(),JSON.stringify(params));
                 try{
                   const d=(await r.json()).data;
@@ -80,21 +80,14 @@ jobs:
                   console.log("Sorani metadata",d.total,Number(row.year),JSON.stringify(row.tags||row.tagList||row.categoryTags)?.slice(0,120));
                 }catch{}
               });
-              for(const key of ['categoryId=1&sortMode=latest&year=2024&tags='+encodeURIComponent('奇幻'),'initial=A','sortMode=rating&year=2024','sortMode=trending&categoryId=7']){
-                const r=await p.request.get("https://api.sorani.cc/sorani-cms/api/video?page=1&size=24&enabled=true&sortDesc=true&"+key);
-                if(!r.ok())break;
-                const d=(await r.json()).data,rows=d.records||d.list||d.items||d.rows||d;
-                console.log('Sorani combined',key,d.total,rows.length,rows.filter(v=>v.year==2024).length,rows.filter(v=>String(v.tags).includes('奇幻')).length,rows.filter(v=>v.initial==='A').length,rows.filter(v=>v.categoryId==7).length);
-              }
-              const page=await p.goto('https://www.sorani.net/anime/explore',{waitUntil:'domcontentloaded',timeout:30000});
-              console.log("Sorani explore",page.status());
-              await p.waitForTimeout(3200);
-              console.log('Sorani choices',JSON.stringify((await p.locator('button').allTextContents()).filter(t=>t.length<12).slice(80,150)));
-              for(const x of ['已完结','A','90年代']){
+              for (const x of ['连载中','即将播出','90年代','0-9','更早']){
+                const page=await p.goto('https://www.sorani.net/anime/explore',{waitUntil:'domcontentloaded',timeout:30000});
+                await p.waitForTimeout(1600);
+                console.log('Choose',x);
                 for(const name of ['我知道了','✕']){const notice=p.getByRole("button",{name,exact:true}).first();if(await notice.isVisible())await notice.click({timeout:2500}).catch(()=>{});}
                 const choice=p.getByRole('button',{name:x,exact:true}).first();
-                if(await choice.isVisible())await choice.click({timeout:4000}).catch(()=>console.log('Not selected',x));
-                await p.waitForTimeout(1200);
+                if(await choice.isVisible())await choice.click({timeout:2500}).catch(()=>console.log('Not selected',x));
+                await p.waitForTimeout(900);
               }
             } finally {await b.close()}
           })().catch((e)=>{console.log('Sorani error',e.name,e.message.split('\n')[0].slice(0,120));process.exitCode=1});
