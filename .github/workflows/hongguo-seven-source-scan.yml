@@ -65,7 +65,7 @@ jobs:
           (async()=>{
             const b=await chromium.launch({channel:'chrome'});
             try {
-              const p=await b.newPage();
+              const p=await b.newPage({locale:'zh-CN'});
               p.setDefaultTimeout(8000);
               await p.route(/\.(?:webp|jpg|png|gif|mp4|m3u8|woff2)(?:[?].*)?$/i,r=>r.abort());
               p.on('response',async r=>{
@@ -76,17 +76,18 @@ jobs:
                 try{
                   const d=(await r.json()).data;
                   const row=(d.records||d.list||d.items||d.rows||d)[0];
-                  console.log("Sorani metadata",d.total,Object.keys(row).filter(k=>/^[a-z]+$/i.test(k)).join(','),Number(row.year),JSON.stringify(row.tags||row.tagList||row.categoryTags)?.slice(0,120));
+                  console.log("Sorani metadata",d.total,Number(row.year),JSON.stringify(row.tags||row.tagList||row.categoryTags)?.slice(0,120));
                 }catch{}
               });
               const page=await p.goto('https://www.sorani.net/anime/explore',{waitUntil:'domcontentloaded',timeout:30000});
               console.log("Sorani explore",page.status());
               await p.waitForTimeout(3200);
               for(const x of ['奇幻','2024','TV番剧']){
-                await p.getByRole('button',{name:x,exact:true}).first().click();
+                console.log('Sorani buttons', (await p.locator('button').allTextContents()).filter(t=>t.length<15).slice(0,15));
+                await p.locator('button').filter({hasText:x}).first().click({timeout:6000});
                 await p.waitForTimeout(2200);
                 console.log("Sorani selection",x,Array.from(new URL(p.url()).searchParams.keys()).filter(k=>/^[a-z]+$/i.test(k)));
               }
             } finally {await b.close()}
-          })().catch(()=>{console.log("Sorani site not available for this integration test");process.exitCode=1});
+          })().catch((e)=>{console.log('Sorani error',e.name,e.message.split('\n')[0].slice(0,120));process.exitCode=1});
           JS
